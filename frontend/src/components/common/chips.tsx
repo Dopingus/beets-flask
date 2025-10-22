@@ -17,6 +17,7 @@ import { sessionQueryOptions, statusQueryOptions } from "@/api/session";
 import { Archive, Folder, FolderStatus, Progress } from "@/pythonTypes";
 
 import { FolderStatusIcon, PenaltyTypeIcon, SourceTypeIconWithTooltip } from "./icons";
+import { useSessionContext } from "@/components/inbox/sessionContext";
 
 export const StyledChip = styled(Chip, {
     shouldForwardProp: (prop) => prop !== "color",
@@ -158,9 +159,13 @@ export function DuplicateChip({
     ...props
 }: { folder: Folder | Archive } & ChipProps) {
     const theme = useTheme();
-    const { data: session } = useQuery(
-        sessionQueryOptions({ folderPath: folder.full_path })
-    );
+    const { getSession } = useSessionContext();
+
+    const session = getSession(folder);
+
+    if (!session) {
+        return null;
+    }
 
     //Fixme: Generalize best candidate
     const bestCandidate = session?.tasks
@@ -272,12 +277,9 @@ export function BestCandidateChip({
     folder,
     ...props
 }: { folder: Folder | Archive } & ChipProps) {
-    // FIXME: Fetching the full session here is kinda overkill
-    // Only use path here, and
-    // TODO: add hash inconsistency warning badge!
-    const { data: session } = useQuery(
-        sessionQueryOptions({ folderPath: folder.full_path })
-    );
+    const { getSession } = useSessionContext();
+
+    const session = getSession(folder);
 
     const bestCandidate = session?.tasks
         .flatMap((t) => t.candidates.map((c) => c))
@@ -307,9 +309,9 @@ export function HashMismatchChip({
     ...props
 }: { folder: Folder | Archive } & ChipProps) {
     const theme = useTheme();
-    const { data: session } = useQuery(
-        sessionQueryOptions({ folderPath: folder.full_path })
-    );
+    const { getSession } = useSessionContext();
+
+    const session = getSession(folder);
 
     if (!session) {
         return null;

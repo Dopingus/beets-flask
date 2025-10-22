@@ -37,7 +37,9 @@ RUN --mount=type=cache,target=/var/cache/apk \
     shadow \
     git \
     ffmpeg
-
+RUN apk add --no-cache --upgrade sudo python3 py-pip libev chromaprint ffmpeg gstreamer flac keyfinder-cli libsndfile && \
+    apk add --no-cache --repository=http://dl-cdn.alpinelinux.org/alpine/edge/community/ mp3gain && \
+    apk add --no-cache --repository=http://dl-cdn.alpinelinux.org/alpine/edge/testing/ mp3val
 
 # Install backend dependencies
 
@@ -69,6 +71,8 @@ RUN uv sync
 # Extract version from pyproject.toml
 RUN mkdir -p /version
 RUN python -c "import tomllib; print(tomllib.load(open('/repo/backend/pyproject.toml', 'rb'))['project']['version'])" > /version/backend.txt
+RUN pip install pyacoustid python3-discogs-client langdetect bs4
+
 
 # ------------------------------------------------------------------------------------ #
 #                                      Development                                     #

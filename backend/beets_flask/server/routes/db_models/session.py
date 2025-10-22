@@ -40,6 +40,7 @@ class SessionAPIBlueprint(ModelAPIBlueprint[SessionStateInDb]):
         """Register the routes for the blueprint."""
         super()._register_routes()
         self.blueprint.route("/by_folder", methods=["POST"])(self.get_by_folder)
+        self.blueprint.route("/by_folders_bulk", methods=["POST"])(self.get_by_folders_bulk)
         self.blueprint.route("/status", methods=["GET"])(self.get_status)
         self.blueprint.route("/enqueue", methods=["POST"])(self.enqueue)
         self.blueprint.route("/add_candidates", methods=["POST"])(self.add_candidates)
@@ -73,6 +74,50 @@ class SessionAPIBlueprint(ModelAPIBlueprint[SessionStateInDb]):
                 )
 
             return jsonify(item.to_dict())
+
+    async def get_by_folders_bulk(self):
+        """Returns the most recent session states for multiple folder hashes or paths.
+
+        This endpoint replaces multiple individual session queries with a single bulk query,
+        dramatically improving performance for the inbox page.
+        """
+        params = await request.get_json()
+        folder_hashes, folder_paths = pop_folder_params(params, allow_mismatch=True)
+
+        if len(folder_hashes) == 0 and len(folder_paths) == 0:
+            raise InvalidUsageException(
+                "Provide at least one folder hash or folder path", status_code=400
+            )
+
+        # Combine hashes and paths for processing
+        folder_identifiers = []
+        for i in range(max(len(folder_hashes), len(folder_paths))):
+            hash_val = folder_hashes[i] if i < len(folder_hashes) else None
+            path_val = folder_paths[i] if i < len(folder_paths) else None
+            folder_identifiers.append((hash_val, path_val))
+
+        sessions = []
+
+        with db_session_factory() as db_session:
+            for folder_hash, folder_path in folder_identifiers:
+                try:
+                    item = self.model.get_by_hash_and_path(
+                        hash=folder_hash,
+                        path=folder_path,
+                        db_session=db_session,
+                    )
+
+                    if item:
+                        sessions.append(item.to_dict())
+                    else:
+                        # Return null for missing sessions to maintain array order
+                        sessions.append(None)
+
+                except Exception as e:
+                    log.warning(f"Error fetching session for {folder_hash=}, {folder_path=}: {e}")
+                    sessions.append(None)
+
+        return jsonify(sessions)
 
     async def enqueue(self):
         """Start a new session for a given folder hash or enqueue a new job for an existing session.

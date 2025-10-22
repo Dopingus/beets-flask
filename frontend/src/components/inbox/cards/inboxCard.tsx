@@ -7,20 +7,22 @@ import {
     Tooltip,
     Typography,
 } from "@mui/material";
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useSuspenseQuery } from "@tanstack/react-query";
 
 import { useInboxFolderConfig, useInboxFolderFrontendConfig } from "@/api/config";
 import { walkFolder } from "@/api/inbox";
-import { sessionQueryOptions } from "@/api/session";
+import { bulkSessionsQueryOptions } from "@/api/session";
 import { InboxTypeIcon } from "@/components/common/icons";
 import { CardHeader } from "@/components/frontpage/statsCard";
 import {
-    ArchiveComponent,
-    FileComponent,
-    FolderComponent,
-    GridWrapper,
     InboxGridHeader,
 } from "@/components/inbox/fileTree";
+import {
+    VirtualizedFileTree,
+    VirtualizedInboxGridHeader,
+    VirtualizedGridWrapper,
+} from "@/components/inbox/virtualizedFileTree";
+import { SessionProvider } from "@/components/inbox/sessionContext";
 import { Archive, Folder, Progress } from "@/pythonTypes";
 
 import { InboxActions } from "../actions/buttons";
@@ -64,16 +66,23 @@ function useImportedFolders(folder: Folder) {
         return fs;
     }, [folder]);
 
-    const sessions = useQueries({
-        queries: folders.map((f) =>
-            sessionQueryOptions({ folderHash: f.hash, folderPath: f.full_path })
-        ),
-    });
+    // Use bulk session query instead of multiple individual queries
+    const identifiers = useMemo(() =>
+        folders.map((f) => ({
+            folderHash: f.hash,
+            folderPath: f.full_path,
+        })),
+        [folders]
+    );
+
+    const { data: sessions } = useSuspenseQuery(
+        bulkSessionsQueryOptions(identifiers)
+    );
 
     const importedFolders = useMemo(() => {
         return folders.filter((f, i) => {
             const session = sessions[i];
-            return session.data?.status.progress === Progress.IMPORT_COMPLETED;
+            return session?.status.progress === Progress.IMPORT_COMPLETED;
         });
     }, [folders, sessions]);
 
@@ -110,42 +119,63 @@ export function InboxCardProvider({
 }
 
 export function InboxCard({ folder }: { folder: Folder }) {
+    // Collect all folders that need session data
+    const allFolders = useMemo(() => {
+        const folders: (Folder | Archive)[] = [folder];
+
+        const collectFolders = (f: Folder) => {
+            f.children.forEach(child => {
+                if (child.type === "directory" || child.type === "archive") {
+                    folders.push(child as Folder | Archive);
+                    if (child.type === "directory") {
+                        collectFolders(child as Folder);
+                    }
+                }
+            });
+        };
+
+        collectFolders(folder);
+        return folders;
+    }, [folder]);
+
     return (
         <InboxCardProvider folder={folder}>
-            <Card
-                sx={(theme) => ({
-                    width: "100%",
-                    padding: 2,
-                    // Content (file tree)
-                    ".MuiCardContent-root": {
-                        margin: 0,
-                        marginTop: 1,
-                        paddingInline: 1,
-                        paddingBlock: 1.5,
-                    },
-
-                    // Actions (buttons)
-                    ".MuiCardActions-root": {
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: 1,
-                    },
-
-                    // Remove some padding on very small screens
-                    [theme.breakpoints.down("tablet")]: {
-                        padding: 1,
-                        paddingInline: 0,
+            <SessionProvider folders={allFolders}>
+                <Card
+                    sx={(theme) => ({
+                        width: "100%",
+                        padding: 2,
+                        // Content (file tree)
                         ".MuiCardContent-root": {
-                            paddingInline: 0.5,
+                            margin: 0,
+                            marginTop: 1,
+                            paddingInline: 1,
+                            paddingBlock: 1.5,
                         },
-                        ".MuiCardActions-root": {},
-                    },
-                })}
-            >
-                <InboxCardHeader />
-                <InboxCardContent />
-                <InboxCardActions />
-            </Card>
+
+                        // Actions (buttons)
+                        ".MuiCardActions-root": {
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 1,
+                        },
+
+                        // Remove some padding on very small screens
+                        [theme.breakpoints.down("tablet")]: {
+                            padding: 1,
+                            paddingInline: 0,
+                            ".MuiCardContent-root": {
+                                paddingInline: 0.5,
+                            },
+                            ".MuiCardActions-root": {},
+                        },
+                    })}
+                >
+                    <InboxCardHeader />
+                    <InboxCardContent />
+                    <InboxCardActions />
+                </Card>
+            </SessionProvider>
         </InboxCardProvider>
     );
 }
@@ -248,44 +278,31 @@ function InboxCardContent() {
     const { folder: inbox, folderConfig, gridTemplateColumns } = useInboxCardContext();
 
     return (
-        <CardContent>
-            <GridWrapper config={gridTemplateColumns}>
-                {/* Only show inner folders */}
-                <InboxGridHeader inboxFolderConfig={folderConfig} />
-                {inbox.children.map((child) => {
-                    if (child.type === "directory") {
-                        return (
-                            <FolderComponent
-                                key={child.hash}
-                                folder={child as Folder}
-                            />
-                        );
-                    }
-                    if (child.type === "archive") {
-                        return <ArchiveComponent key={child.hash} archive={child} />;
-                    }
-                })}
+        <CardContent sx={{ padding: 0, height: "650px" }}>
+            <VirtualizedGridWrapper config={gridTemplateColumns}>
+                {/* Header */}
+                <VirtualizedInboxGridHeader inboxFolderConfig={folderConfig} />
 
-                {/* files at bottom */}
-                {inbox.children.map((child) => {
-                    if (child.type === "file") {
-                        return <FileComponent key={child.full_path} file={child} />;
-                    }
-                })}
-
-                {/* If no inner folders, show a message */}
-                {inbox.children.length === 0 && (
-                    <Box
-                        sx={{
-                            gridColumn: "1 / -1",
-                            textAlign: "center",
-                            color: "secondary.muted",
-                        }}
-                    >
-                        No folders in this inbox.
-                    </Box>
-                )}
-            </GridWrapper>
+                {/* Virtualized file tree */}
+                <Box sx={{ gridColumn: "1 / -1", height: "600px" }}>
+                    {inbox.children.length === 0 ? (
+                        <Box
+                            sx={{
+                                textAlign: "center",
+                                color: "secondary.muted",
+                                padding: 4,
+                            }}
+                        >
+                            No folders in this inbox.
+                        </Box>
+                    ) : (
+                        <VirtualizedFileTree
+                            folder={inbox}
+                            config={gridTemplateColumns}
+                        />
+                    )}
+                </Box>
+            </VirtualizedGridWrapper>
         </CardContent>
     );
 }

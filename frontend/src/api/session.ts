@@ -77,6 +77,60 @@ export const sessionQueryOptions = ({
     },
 });
 
+// Bulk sessions - replaces multiple individual session queries
+export const bulkSessionsQueryOptions = (identifiers: Array<{folderHash?: string; folderPath?: string}>) => ({
+    queryKey: ["bulk_sessions", identifiers],
+    queryFn: async () => {
+        const folderHashes = identifiers.map(id => id.folderHash).filter(Boolean) as string[];
+        const folderPaths = identifiers.map(id => id.folderPath).filter(Boolean) as string[];
+
+        const response = await fetch(`/session/by_folders_bulk`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+                folder_hashes: folderHashes,
+                folder_paths: folderPaths,
+            }),
+        });
+
+        const sessions = (await response.json()) as (SerializedSessionState | null)[];
+
+        // Parse dates for each session
+        sessions.forEach(session => {
+            if (session) {
+                session.created_at = new Date(session.created_at);
+                session.updated_at = new Date(session.updated_at);
+                for (const task of session.tasks) {
+                    task.created_at = new Date(task.created_at);
+                    task.updated_at = new Date(task.updated_at);
+
+                    for (const cand of task.candidates) {
+                        cand.created_at = new Date(cand.created_at);
+                        cand.updated_at = new Date(cand.updated_at);
+                    }
+
+                    // Sort candidates by score
+                    task.candidates = task.candidates.sort((a, b) => {
+                        if (a.info.data_source === "asis") return -1;
+                        if (b.info.data_source === "asis") return 1;
+                        return a.distance - b.distance;
+                    });
+                }
+
+                // Cache individual sessions for easy access
+                queryClient.setQueryData<SerializedSessionState>(
+                    ["session", { folderHash: session.folder_hash, folderPath: session.folder_path }],
+                    session
+                );
+            }
+        });
+
+        return sessions;
+    },
+});
+
 /* ------------------------------ Invalidation ------------------------------ */
 
 /** Invalidates all session data which
